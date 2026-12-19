@@ -117,12 +117,25 @@ td.r,th.r{text-align:right;white-space:nowrap}
 #updbar{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;gap:8px;align-items:center;background:var(--ink);color:var(--bg);padding:8px 8px 8px 16px;border-radius:14px;z-index:31;font-weight:500}
 #updbar span{flex:1}#updbar button{font:inherit;border:0;border-radius:999px;padding:8px 14px;background:var(--bg);color:var(--ink);cursor:pointer}#updbar button+button{background:transparent;color:var(--bg)}
 #updbar[hidden]{display:none}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;z-index:30;font-weight:500;max-width:90%}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:20px;z-index:45;font-weight:500;max-width:90%;text-align:center}
 #live{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto}
 .lv{min-height:100%;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:18px;
   padding:calc(24px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 .lvbig{display:grid;grid-template-columns:1fr 1fr;gap:10px}.lvbig>div{background:var(--surface);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .lvbig .num{font-size:3.2rem;line-height:1}
+/* live map: fills the free space on the workout screen, or the whole screen when expanded */
+.lvslot{flex:1;position:relative;border-radius:14px;overflow:hidden}.lvslot.on{min-height:210px;background:var(--chip)}
+.lvslot.full{position:fixed;inset:0;z-index:50;border-radius:0;min-height:0}
+.lvm,.lvm>.m{position:absolute;inset:0}.lvm.dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
+.lvm.dark .leaflet-control-attribution{background:rgba(0,0,0,.6);color:#bbb}.lvm.dark .leaflet-control-attribution a{color:#6DB3F2}
+.lvm-bar{position:absolute;left:10px;right:10px;top:10px;z-index:1000;display:flex;gap:8px;align-items:flex-start;pointer-events:none}.lvm-bar>*{pointer-events:auto}
+.lvm-bar .chip,.lvm-ctr{box-shadow:0 1px 4px rgba(0,0,0,.25);background:var(--surface)}
+.lvm-nav{background:var(--surface);border-radius:12px;padding:8px 12px;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.25)}.lvm-nav:empty{visibility:hidden}.lvm-nav.off{background:var(--warn);color:var(--bg)}
+.lvslot:not(.full) .lvm-nav{display:none}
+.lvslot.full .lvm-bar{top:calc(12px + env(safe-area-inset-top,0px));left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px))}
+.lvm-ctr{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:1000}.lvm-ctr[hidden]{display:none}
+.lvme{position:relative}.lvme i{position:absolute;inset:3px;border-radius:50%;background:#1A73E8;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.lvme b{position:absolute;left:50%;top:-9px;margin-left:-6px;width:0;height:0;border:6px solid transparent;border-bottom:9px solid #1A73E8;border-top:0;transform-origin:6px 20px}
 .tri{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
 .tri button{border-radius:10px;padding:8px 0;background:var(--chip);display:flex;flex-direction:column;align-items:center;gap:2px;min-height:62px;opacity:.55}
 .tri button[data-s="1"]{opacity:1}.tri button[data-s="2"]{opacity:1;background:var(--ink);color:var(--bg)}
@@ -797,7 +810,7 @@ async function initSync(){try{if(!window.claude||!window.claude.use)return;const
   if(snap.exists){const r=snap.data();if(r.json&&(r.updatedAt||0)>(S.updatedAt||0)){const o=JSON.parse(r.json);if(o&&o.v===1){S=o;try{localStorage.setItem(KEY,r.json)}catch(e){}try{if(S.plan&&S.profile)addRecovery(S.plan,S.profile)}catch(e){}if(S.profile){ui.draft=null}}}else if((S.updatedAt||0)>(r.updatedAt||0)){dirty=true;flush()}}
   else if(S.profile){dirty=true;flush()}
   render()}catch(e){syncState='local'}}
-function toast(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2400)}
+function toast(t,ms){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,ms||2400)}
 const curWeek=()=>S.plan?Math.floor(dayDiff(S.plan.start,today())/7):0;
 const wkStart=i=>addDays(S.plan.start,7*i);
 /* workouts set up for a day outside the plan (before it starts, after race day) live in S.solo with their own date */
@@ -1308,6 +1321,10 @@ function act(a,el){const D=ui.draft,v=el.dataset.v;
     case'piRevert':{const p=S.profile;p.vAdj=p.vAdjPrev||0;p.vAdjPrev=null;derive(p);save();toast('Pace change undone');break}
     case'runMode':S.profile.runMode=v;save();break;
     case'livePause':Android.pause();break;
+    case'liveMapFull':if(lmap&&lmap.map){lmap.full=!lmap.full;lmap.hold=0;const m=lmap.map,on=lmap.full;['dragging','touchZoom','doubleClickZoom'].forEach(k=>on?m[k].enable():m[k].disable());
+      const b=lmap.el.querySelector('[data-act="liveMapFull"]');if(b)b.textContent=on?'✕ Close':'Expand';if(!on)lmap.zoom=17}break;
+    case'liveMapCenter':if(lmap){lmap.hold=0}break;
+    case'openAtlas':openAtlas();return;
     case'liveSkip':Android.skip();break;
     case'mapFull':ui.mapFull=true;break;
     case'mapClose':ui.mapFull=false;break;
@@ -1390,7 +1407,7 @@ function startLive(mode){const trainer=mode==='trainer',indoor=!!mode,{wk,w}=fin
   if(r==='btoff'){toast('Turn on Bluetooth first');return}
   if(r==='gpsoff'){toast('Turn on Location in your phone settings first');return}
   if(r!=='ok'){toast('Could not start GPS tracking');return}
-  ui.live={id:w.id,steps,st:null,confirm:false,indoor,trainer,hrm};lsSet('tripace.live',{id:w.id,steps,indoor,trainer,hrm});ui.sheet=null;startPoll()}
+  const rpts=R?R.pts:null;ui.live={id:w.id,steps,st:null,confirm:false,indoor,trainer,hrm,rpts};lsSet('tripace.live',{id:w.id,steps,indoor,trainer,hrm,rpts});ui.sheet=null;liveMapReset();startPoll()}
 const hrMsg=st=>({btoff:'Heart rate: Bluetooth is off.',scanning:'Heart rate: searching. Turn on heart-rate broadcast on your Garmin or Whoop.',connecting:'Heart rate: connecting to '+st.hrn+'…',
   ready:'Heart rate: '+st.hrn+(st.hr>0?' connected':' connected, waiting for a reading'),error:'Heart rate: Bluetooth problem. Check that broadcast is on.'})[st.hrs]||'';
 const trainerMsg=st=>({off:'Starting Bluetooth…',scanning:'Searching for your trainer. Pedal a few strokes to wake it.',connecting:'Connecting to '+st.tname+'…',
@@ -1410,7 +1427,15 @@ function paceInsight(){const p=S.profile,cut=addDays(today(),-28),rs=Object.valu
   return m>1?{title:'You are ahead of your targets',text:'Across your last '+rs.length+' hard runs you ran '+pct+'% faster than the target pace. Updating moves every run zone to match.',adj:p.vdot*(m-1)*.8}
     :{title:'Your targets look too fast',text:'Across your last '+rs.length+' hard runs you ran '+pct+'% slower than the target pace. Easing the targets keeps hard days productive instead of draining.',adj:p.vdot*(m-1)*.8}}
 function startPoll(){clearInterval(pollT);pollT=setInterval(()=>{if(!ui.live){clearInterval(pollT);return}let st;try{st=JSON.parse(Android.poll())}catch(e){return}
-  if(!st.run){ui.live=null;lsSet('tripace.live',null);clearInterval(pollT);renderLive();return}ui.live.st=st;renderLive()},1000)}
+  if(!st.run){if(ui.live.wait>Date.now())return;ui.live=null;lsSet('tripace.live',null);clearInterval(pollT);renderLive();return}ui.live.wait=0;ui.live.st=st;
+  // the workout came back after Android ended the app (the camera, say): say what happened, once
+  if(st.rec){try{Android.recSeen()}catch(e){}toast(st.rec==='paused'?'Your workout was interrupted a while ago. It is paused: resume or finish.':'Your workout was interrupted and picked up where it left off.',6000)}
+  renderLive()},1000)}
+/* After Android ended the app mid-workout: carry on with the workout it kept on disk (shell 12+). */
+function recoverLive(sv){let o=null;try{o=typeof Android.saved==='function'&&Android.saved()?JSON.parse(Android.saved()):null}catch(e){}if(!o)return;
+  if(!sv||sv.id!==o.id||!findW(o.id).w){try{Android.discardSaved()}catch(e){}return}
+  let r='err';try{r=Android.resume()}catch(e){}if(r!=='ok')return;
+  ui.live={id:sv.id,steps:sv.steps,st:null,confirm:false,indoor:!!sv.indoor,trainer:!!sv.trainer,hrm:!!sv.hrm,rpts:sv.rpts||null,wait:Date.now()+10000};startPoll()}
 /* ---------- route map ---------- */
 // GPS track -> at most n points (Ramer–Douglas–Peucker, in metres), 5 decimals (about 1 m). Null when it never really went anywhere.
 // With speeds (one per point) each kept point also carries a pace band 0 (slowest) to 4 (fastest) for colouring the line.
@@ -1607,6 +1632,14 @@ window.onRouteFile=(name,text)=>{const id=addRoute(text,name),pf=ui.pickFor;ui.p
   if(pf&&ui.sheet===pf){const{w}=findW(pf);if(w){w.route=id;ui.routePick=null;save();toast('Route added: '+R.name);render();return}}
   ui.newRoute=id;ui.sheet=null;ui.logging=null;ui.routePick=null;ui.tab='today';ui.day=null;window.scrollTo(0,0);toast('Route saved: '+R.name);render()};
 // Google encoded polyline (5 decimals), as Run Atlas's "Open in Tripace Pro" link carries the route
+// Google encoded polyline (5 decimals), the format Run Atlas reads from a link
+function encodePoly(pts){let out='',pa=0,po=0;const put=v=>{v=v<0?~(v<<1):v<<1;while(v>=32){out+=String.fromCharCode((32|(v&31))+63);v>>=5}out+=String.fromCharCode(v+63)};
+  pts.forEach(([la,lo])=>{const a=Math.round(la*1e5),o=Math.round(lo*1e5);put(a-pa);put(o-po);pa=a;po=o});return out}
+// during a workout: the same route in Run Atlas's running map; Tripace keeps tracking and speaking in the background
+function openAtlas(){const L0=ui.live;if(!L0||!L0.rpts||typeof Android.openRunAtlas!=='function')return;
+  const R=Object.values(S.routes||{}).find(r=>r.pts===L0.rpts||(r.pts.length===L0.rpts.length&&r.pts[0]+''===L0.rpts[0]+''));
+  const q=new URLSearchParams({run:encodePoly(L0.rpts),n:R?R.name:'Route from Tripace Pro',u:S.profile.units==='km'?'km':'mi'});
+  try{Android.openRunAtlas(q.toString())}catch(e){toast('Could not open Run Atlas')}}
 function decodePoly(s){const out=[];let i=0,la=0,lo=0;const num=()=>{let r=0,sh=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32&&i<=s.length);return r&1?~(r>>1):r>>1};
   while(i<s.length){la+=num();lo+=num();out.push([la/1e5,lo/1e5])}return out}
 // the same route as a GPX file, so a link and a file go through one importer
@@ -1646,7 +1679,51 @@ function finishLive(){const p=S.profile,id=ui.live.id,LS=ui.live.steps,TR=ui.liv
     if(sec>0)ui.logging.note='Trainer: average '+Math.round(ps.reduce((a,b)=>a+b[3]*b[2],0)/sec)+' W'+(avg?', '+avg:'');
     const tt=ps.find(a=>LS[a[0]].name.startsWith('20-minute test'));if(tt&&w.k==='test')ui.logging.result=String(Math.round(tt[3]))}
   if(st.ahr>0)ui.logging.note=(ui.logging.note?ui.logging.note+' · ':'')+'average HR '+Math.round(st.ahr)+' bpm'}
-function renderLive(){const el=$('#live');if(!ui.live){el.hidden=true;liveKey='';return}
+/* ---------- live map: where you are, where you have been, the planned route, and a dashed line back to it when off route ---------- */
+let lmap=null;
+function liveMapReset(){if(lmap&&lmap.map){lmap.map.remove();lmap.el.remove()}lmap=null}
+const llM=(a,b)=>Math.hypot((a[1]-b[1])*RKY*Math.cos(a[0]*Math.PI/180),(a[0]-b[0])*RKY);
+// the same map element moves into each rebuilt workout screen, so tiles, trail and zoom survive step changes
+function liveMapMount(){const slot=$('#lv-mapslot'),L0=ui.live;if(!slot||!L0)return;
+  if(lmap&&lmap.el){slot.classList.add('on');slot.classList.toggle('full',!!lmap.full);if(lmap.el.parentNode!==slot)slot.appendChild(lmap.el);
+    requestAnimationFrame(()=>{if(lmap&&lmap.map)lmap.map.invalidateSize()});return}
+  const st=L0.st||{},c=st.pos?[st.pos[0],st.pos[1]]:L0.rpts&&L0.rpts.length?L0.rpts[0]:null;
+  if(lmap||!c||navigator.onLine===false)return; // no position yet: try again at the next update
+  lmap={loading:true};
+  loadLeaflet().then(L=>{const s=$('#lv-mapslot');if(!ui.live||!s||!lmap||!lmap.loading){if(lmap&&lmap.loading)lmap=null;return}
+    const el=document.createElement('div');el.className='lvm';
+    const atlas=ui.live.rpts&&typeof Android!=='undefined'&&typeof Android.openRunAtlas==='function'?'<button class="chip" data-act="openAtlas">Run Atlas map</button>':'';
+    el.innerHTML='<div class="m"></div><div class="lvm-bar"><span class="lvm-nav grow" id="lv-mapnav"></span>'+atlas+'<button class="chip" data-act="liveMapFull">Expand</button></div><button class="chip lvm-ctr" data-act="liveMapCenter" hidden>Re-center</button>';
+    const css=getComputedStyle(document.documentElement),dark=css.colorScheme==='dark',okc=css.getPropertyValue('--ok').trim()||'#1B8553',ink=css.getPropertyValue('--ink').trim()||'#0F1E27',
+      warn=css.getPropertyValue('--warn').trim()||'#9C6410',rc=css.getPropertyValue('--swim').trim()||'#0A7FA3',tc=css.getPropertyValue('--run').trim()||'#B3246A';
+    if(dark)el.classList.add('dark');s.appendChild(el);s.classList.add('on');
+    const map=L.map(el.firstChild,{zoomControl:false,dragging:false,touchZoom:false,doubleClickZoom:false,boxZoom:false,keyboard:false,scrollWheelZoom:false,zoomSnap:.25,zoomDelta:.5});
+    map.setView(c,17,{animate:false}); // the view has to exist before lines are added
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+    const R=ui.live.rpts;
+    if(R&&R.length>1){L.polyline(R,{color:dark?'#000':'#fff',weight:9,opacity:.6,interactive:false}).addTo(map);L.polyline(R,{color:rc,weight:5,opacity:.95,interactive:false}).addTo(map);
+      L.circleMarker(R[R.length-1],{radius:7,color:'#fff',weight:2.5,fillColor:ink,fillOpacity:1,interactive:false}).addTo(map);
+      L.circleMarker(R[0],{radius:7,color:'#fff',weight:2.5,fillColor:okc,fillOpacity:1,interactive:false}).addTo(map)}
+    const trail=L.polyline([],{color:tc,weight:4,opacity:.9,interactive:false}).addTo(map),
+      back=L.polyline([],{color:warn,weight:5,dashArray:'2 10',lineCap:'round',interactive:false}).addTo(map),
+      tgt=L.circleMarker(c,{radius:8,color:'#fff',weight:3,fillColor:warn,fillOpacity:0,opacity:0,interactive:false}).addTo(map),
+      me=L.marker(c,{icon:L.divIcon({className:'lvme',html:'<i></i><b></b>',iconSize:[22,22]}),interactive:false,keyboard:false}).addTo(map);
+    // in full screen the map can be moved; following stops for 20 seconds after a touch, or until Re-center
+    const hold=()=>{if(lmap&&lmap.full){lmap.hold=Date.now();lmap.zoomed=true;const b=el.querySelector('.lvm-ctr');if(b)b.hidden=false}};
+    map.on('dragstart',hold);el.addEventListener('touchstart',e=>{if(e.touches.length>1)hold()},{passive:true});
+    map.on('zoomend',()=>{if(lmap&&lmap.full&&Date.now()-(lmap.hold||0)<20000)lmap.zoom=map.getZoom()});
+    lmap={el,map,trail,back,tgt,me,pts:[],zoom:17,full:false,hold:0};liveMapMount();liveMapUpdate()}).catch(()=>{lmap=null});}
+function liveMapUpdate(){const L0=ui.live;if(!L0||L0.indoor||L0.trainer)return;if(!lmap){liveMapMount();return}if(!lmap.map)return;
+  const M=lmap,st=L0.st||{},p=st.pos,nv=st.nav,me=p?[p[0],p[1]]:null,way=nv&&nv.tgt&&me&&['join','off'].includes(nv.st)?nv.tgt:null;
+  if(me){M.me.setLatLng(me);const a=M.me.getElement()&&M.me.getElement().querySelector('b');if(a){a.style.display=p[2]==null?'none':'';a.style.transform='rotate('+(p[2]||0)+'deg)'}
+    const last=M.pts[M.pts.length-1];if(!st.paused&&(!last||llM(last,me)>4)){M.pts.push(me);M.trail.addLatLng(me)}}
+  M.back.setLatLngs(way?[me,way]:[]);if(way)M.tgt.setLatLng(way);M.tgt.setStyle({opacity:way?1:0,fillOpacity:way?1:0});
+  const nb=$('#lv-mapnav');if(nb){const t=nv?navTxt(nv,S.profile):'';if(nb.textContent!==t)nb.textContent=t;nb.classList.toggle('off',!!nv&&nv.st==='off')}
+  const held=M.full&&Date.now()-(M.hold||0)<20000,cb=M.el.querySelector('.lvm-ctr');if(cb)cb.hidden=!held;
+  if(!me||held)return;
+  // following: you in the middle, or you and the way back to the route both in view
+  if(way)M.map.fitBounds([me,way],{padding:[56,56],maxZoom:18,animate:true});else M.map.setView(me,M.zoom,{animate:true})}
+function renderLive(){const el=$('#live');if(!ui.live){el.hidden=true;liveKey='';liveMapReset();return}
   const L=ui.live,st=L.st||{},p=S.profile,um=KM(p)*1000,n=L.steps.length,i=clamp(st.idx||0,0,n-1),s=L.steps[i],nx=L.steps[i+1],isRun=s.sp==='r',fin=!!st.finished,v=st.speed||0;
   const tr=!!L.trainer&&!isRun,hrMain=!tr&&s.hrHi>0&&!fin,hrOn=!!L.hrm,nv=st.nav||null,navOn=!!nv&&['join','on','off'].includes(nv.st),key=[i,!!st.paused,fin,!!L.confirm,nv?nv.st:''].join();
   if(key!==liveKey){liveKey=key;el.hidden=false;el.innerHTML=`<div class="lv c-${isRun?'run':'bike'}">
@@ -1655,7 +1732,7 @@ function renderLive(){const el=$('#live');if(!ui.live){el.hidden=true;liveKey=''
     <div class="lvbig"><div><span class="label">${fin||s.open?'Total time':s.m?'Distance left':'Time left'}</span><div class="num" id="lv-rem"></div>${s.m&&!fin?'<span class="muted small" id="lv-step"></span>':''}</div><div><span class="label">${tr?'Power, watts':hrMain?'Heart rate':isRun?'Pace /'+p.units:'Speed '+p.units+'/h'}</span><div class="num" id="lv-cur"></div><span class="pill" id="lv-state"></span></div></div>
     <div class="stats"${hrOn?' style="grid-template-columns:repeat(2,1fr)"':''}><div><div class="num" id="lv-dist"></div><span class="label">${p.units==='mi'?'Miles':'Km'}</span></div><div><div class="num" id="lv-time"></div><span class="label">Elapsed</span></div><div><div class="num" id="lv-avg"></div><span class="label">${tr?'Cadence':'Average'}</span></div>${hrOn?`<div><div class="num" id="lv-hr"></div><span class="label">${hrMain?(isRun?'Pace':'Speed'):'Heart rate'}</span></div>`:''}</div>
     <p class="muted small" id="lv-gps"></p>${hrOn?'<p class="muted small" id="lv-hrs" style="margin-top:-6px"></p>':''}${nx&&!fin?`<p class="muted"><strong>Next:</strong> ${esc(nx.name)} · ${nx.m?fmtRun(nx.m/1000,p):fmtStep(nx.sec/60)}${nx.target?' · '+esc(nx.target):''}</p>`:''}
-    <div style="flex:1"></div>
+    ${L.indoor||L.trainer?'<div style="flex:1"></div>':'<div class="lvslot" id="lv-mapslot"></div>'}
     ${tr&&!fin?`<div class="row"><button class="chip" data-act="liveBias" data-n="-0.05">Easier 5%</button><span class="grow muted small" id="lv-bias" style="text-align:center"></span><button class="chip" data-act="liveBias" data-n="0.05">Harder 5%</button></div>`:''}
     ${L.confirm?`<div class="row"><button class="btn grow" data-act="liveFinishYes">Finish and save</button><button class="btn ghost grow" data-act="liveFinishNo">Keep going</button></div>`
       :`<div class="row"><button class="btn ghost grow" data-act="livePause">${st.paused?'Resume':'Pause'}</button>${fin||s.open?'':'<button class="btn ghost grow" data-act="liveSkip">Skip step</button>'}<button class="btn grow" data-act="liveFinish">Finish</button></div>`}</div>`}
@@ -1671,7 +1748,8 @@ function renderLive(){const el=$('#live');if(!ui.live){el.hidden=true;liveKey=''
     else if(!fin&&v>0.4&&(s.lo||s.hi)){strong=true;if(s.hi&&v>s.hi*1.03){t='Too fast';c='var(--warn)'}else if(s.lo&&v<s.lo*.97){t='Too slow';c='var(--warn)'}else{t='On target';c='var(--ok)'}}
     stEl.textContent=t;stEl.hidden=!t;stEl.style.background=c;stEl.style.color=strong?'var(--bg)':''}
   set('lv-dist',((st.dist||0)/um).toFixed(2));set('lv-time',fmtT(st.elapsed||0));set('lv-avg',tr?(st.cad>=0?String(st.cad):'–'):st.dist>30&&st.elapsed>0?fmtV(st.dist/st.elapsed):'–');
-  set('lv-gps',L.trainer?trainerMsg(st):L.indoor?'Indoor mode: timed steps and voice cues, no GPS distance or pace.':!L.st?'Starting GPS…':st.fix?'GPS locked · accurate to '+Math.round(st.acc)+' m':'Waiting for GPS signal. Stand in the open for a moment.')}
+  set('lv-gps',L.trainer?trainerMsg(st):L.indoor?'Indoor mode: timed steps and voice cues, no GPS distance or pace.':!L.st?'Starting GPS…':st.fix?'GPS locked · accurate to '+Math.round(st.acc)+' m':'Waiting for GPS signal. Stand in the open for a moment.');
+  liveMapMount();liveMapUpdate()}
 function coachContext(){const p=S.profile,pl=S.plan,n=pl.weeks.length,cw=clamp(curWeek(),0,n-1),wk=pl.weeks[cw],r=racePred(p);
   const z=k=>{const t=target(k,p);return t.name+' '+t.text};
   const recent=Object.entries(S.log).filter(e=>e[1].s==='done').slice(-8).map(([id,l])=>{const f=findW(id);return f.w?describe(f.w,f.wk,p).title+' '+l.min+'min'+(l.dist?' '+l.dist:'')+(l.rpe?' effort '+l.rpe+'/10':'')+(l.note?' ('+l.note+')':''):''}).filter(Boolean);
@@ -1695,9 +1773,10 @@ function viewCoach(){let h=`<div class="row"><h2 class="grow">Coach</h2>${chat.l
   h+=chat.map(m=>`<div class="panel" style="${m.role==='user'?'background:var(--chip);margin-left:32px':'margin-right:16px'}"><span class="label">${m.role==='user'?'You':m.err?'Connection':'Coach'}</span><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.content)}</p></div>`).join('');
   if(chatBusy)h+=`<p class="muted">Coach is thinking…</p>`;
   return h+`<div class="stack"><textarea id="chat-in" rows="3" placeholder="Ask your coach"></textarea><button class="btn block" data-act="chatSend">Send</button></div>`}
-window.handleBack=()=>{if(ui.mapFull){ui.mapFull=false;render();return true}if(ui.live)return true;if(ui.sheet){ui.sheet=null;ui.logging=null;render();return true}if(ui.draft&&S.profile){ui.draft=null;render();return true}if(ui.tab!=='today'){ui.tab='today';render();return true}return false};
+window.handleBack=()=>{if(ui.mapFull){ui.mapFull=false;render();return true}if(ui.live){if(lmap&&lmap.full)act('liveMapFull',{dataset:{}});return true}if(ui.sheet){ui.sheet=null;ui.logging=null;render();return true}if(ui.draft&&S.profile){ui.draft=null;render();return true}if(ui.tab!=='today'){ui.tab='today';render();return true}return false};
 if(S.profile)derive(S.profile);
-if(NATIVE){const sv=lsGet('tripace.live',null);try{const st=JSON.parse(Android.poll());if(st.run&&sv&&sv.id===st.id){ui.live={id:sv.id,steps:sv.steps,st,confirm:false,indoor:!!sv.indoor,trainer:!!sv.trainer,hrm:!!sv.hrm};startPoll()}}catch(e){}}
+if(NATIVE){const sv=lsGet('tripace.live',null);try{const st=JSON.parse(Android.poll());if(st.run&&sv&&sv.id===st.id){ui.live={id:sv.id,steps:sv.steps,st,confirm:false,indoor:!!sv.indoor,trainer:!!sv.trainer,hrm:!!sv.hrm,rpts:sv.rpts||null};startPoll()}
+  else if(!st.run)recoverLive(sv)}catch(e){}}
 render();initSync();
 if(NATIVE)setTimeout(()=>stravaCheck(false),2500);
 if(navOK()&&Android.takeRoute)setTimeout(window.onRouteReady,400); /* opened by sharing a route to the app */
