@@ -840,6 +840,7 @@ function viewToday(){const p=S.profile,pl=S.plan,n=pl.weeks.length,t=today();let
   const dd=dayDiff(ws,day);const list=wk.w.filter(w=>w.d===dd),solo=(S.solo||[]).filter(w=>w.date===day);
   const bigNum=toRace<0?'Done':toRace===0?'Go':toRace<21?toRace:Math.ceil(toRace/7),bigLab=toRace<0?'Race complete':toRace===0?'Race day':toRace<21?'days to race':'weeks to race';
   let h=`<div class="bib"><div class="stack" style="gap:4px;min-width:0"><span class="label">${esc(R.name)} · ${fmtDate(p.raceDate)}</span><h1>${esc(p.raceName||R.name)}</h1><span class="small" style="opacity:.8">Week ${clamp(cw+1,1,n)} of ${n} · ${PHASE[pl.weeks[clamp(cw,0,n-1)].ph]}${pl.weeks[clamp(cw,0,n-1)].rec?' · recovery':''}</span></div><div style="text-align:right"><div class="num big">${bigNum}</div><span class="label">${bigLab}</span></div></div>`;
+  if(day===t)h+=readyCard();
   // a route just shared or imported: put it on a run or ride this week
   const NR=ui.newRoute&&S.routes&&S.routes[ui.newRoute];
   if(NR){const tg=routeTargets(),n=routeTurns(NR);h+=`<div class="panel" style="border:2px solid var(--accent)"><h3>New route: ${esc(NR.name)}</h3><p class="muted small">${fmtDist(NR.d/1000,p)} · ${n?n+' turn'+(n>1?'s':'')+' called out':'no turns'}.${tg.length?' Use it on:':' Open any run or ride and tap Add a route to use it.'}</p>
@@ -1037,6 +1038,31 @@ function stravaImport(list){const p=S.profile,seen=new Set(lsGet('tripace.strava
   if(n){save();toast(n===1?'1 workout marked done from Strava':n+' workouts marked done from Strava')}return n}
 /* Over-the-air updates (Android app only): the native side fetches new versions of this page from the update site. */
 /* GPX export and Strava (Android app 6+): the track and the Strava sign-in stay on the phone */
+/* Tripace Insights (the dashboard on the athlete's computer) reads this file next to their Garmin export */
+function canInsExport(){return !NATIVE||(!!window.Android&&typeof Android.shareFile==='function')}
+function logKm(s){const m=String(s||'').replace(',','.').match(/([\d.]+)\s*(km|mi|m|yd)?/i);if(!m)return 0;const v=+m[1],u=(m[2]||'').toLowerCase();return !(v>0)?0:u==='mi'?v*1.609344:u==='m'?v/1000:u==='yd'?v*.0009144:v}
+function hcState(){try{return NATIVE&&window.Android&&Android.hcStatus?String(Android.hcStatus()):'none'}catch(e){return'none'}}
+function insightsExport(asked){
+  const p=S.profile,t=today(),out=[];
+  const add=(w,wk,date)=>{if(!w||!date)return;const lg=S.log[w.id];let title='';try{title=describe(w,wk,p).title}catch(e){}
+    const R=w.sp==='race'?RACES[p.race]:null,sport=R?(R.g==='run'?'run':'other'):w.sp==='brick'?'bike':w.sp==='strength'?'other':w.sp;
+    const o={id:w.id,date,sport,title:R?R.name:title,kind:R?'race':w.k==='q'?'hard':w.k==='test'?'test':w.k==='long'?'long':w.k==='easy'||w.k==='open'?'easy':/css|interval|threshold|tempo|vo2|race.pace|sweet spot|hill|sprint|time trial/i.test(title)?'hard':/easy|recovery|endurance|technique|drill/i.test(title)?'easy':'',
+      plannedMin:(w.min||0)+(w.x||0),status:lg?(lg.s==='done'?'done':'skip'):(date<t?'missed':'planned')};
+    if(lg&&lg.s==='done'){o.min=+lg.min||0;o.km=+logKm(lg.dist).toFixed(3);o.rpe=+lg.rpe||0;
+      if(lg.trk){o.km=+(lg.trk.d/1000).toFixed(3);if(lg.trk.hr)o.hr=lg.trk.hr;if(lg.trk.up!=null)o.up=lg.trk.up}
+      if(lg.result)o.result=String(lg.result).slice(0,40);if(lg.note)o.note=String(lg.note).slice(0,200)}
+    out.push(o)};
+  if(S.plan)S.plan.weeks.forEach((wk,i)=>wk.w.forEach(w=>add(w,wk,w.date||addDays(wkStart(i),w.d))));
+  (S.solo||[]).forEach(w=>add(w,Object.assign({w:S.solo},SOLO_WK),w.date));
+  const name='tripace-export-'+t+'.json',json=JSON.stringify({tripaceExport:1,app:'Tripace Pro',exportedAt:new Date().toISOString(),units:p.units,race:RACES[p.race]?{date:p.raceDate,name:p.raceName||RACES[p.race].name,type:p.race,legs:RACES[p.race].legs.map(l=>[l.sp,l.d])}:null,sessions:out});
+  if(NATIVE){const hs=hcState(),want=hs!=='none'&&cfg.hcIns!==false;
+    // first time: Health Connect asks which data to allow, then this runs again with the answer
+    if(want&&hs==='perm'&&!asked){window.onHc=(k,v)=>{if(k!=='perm')return;if(!String(v).startsWith('ok'))toast('Health Connect not allowed, so only Tripace workouts are exported');insightsExport(true)};Android.hcRequest();return}
+    if(want&&hs.startsWith('ok')&&Android.shareFileHealth){ui.hcBusy=true;render();
+      window.onHc=(k,v)=>{if(k==='perm')return;ui.hcBusy=false;render();if(k==='err')toast('Health Connect could not be read'+(v?': '+v:'')+'. The file has your Tripace workouts.')};
+      Android.shareFileHealth(name,json);return}
+    let r='';try{r=Android.shareFile(name,'application/json',json)}catch(e){}if(r!=='ok')toast('Could not save the file')}
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}}
 function canExport(id){try{return NATIVE&&!!Android.hasTrack&&Android.hasTrack(id)}catch(e){return false}}
 function stravaInfo(){try{return NATIVE&&Android.stravaStatus?JSON.parse(Android.stravaStatus()):{}}catch(e){return{}}}
 function stravaSend(id){const{w,wk}=findW(id),lg=S.log[id];if(!w||!lg)return;const p=S.profile,d=describe(w,wk,p);
@@ -1072,6 +1098,12 @@ function viewSettings(){const p=S.profile,pl=S.plan;
   {const RT=Object.values(S.routes||{}).sort((a,b)=>b.t-a.t);
     h+=`<div class="panel"><h2>Routes</h2>${RT.length?RT.map(r=>`<div class="row"><span class="grow">${esc(r.name)} <span class="muted small">· ${fmtDist(r.d/1000,p)}</span></span><button class="chip" data-act="routeDel" data-v="${r.id}">Delete</button></div>`).join(''):''}
       <button class="btn line block" data-act="routeImport">Import a GPX file</button><p class="muted small">Share a route from Run Atlas (or any app that makes GPX files) to Tripace Pro, then add it to a run or ride.${navOK()?' Tripace Pro calls out each turn while you go.':''}</p></div>`}
+  if(canInsExport()){const hs=hcState(),hcOn=hs!=='none'&&cfg.hcIns!==false;
+    h+=`<div class="panel"><h2>Training data</h2>${hs!=='none'?`<span class="label">Include Health Connect</span><div class="chips">${chip('Yes','hcIns','data-v="1"',cfg.hcIns!==false)}${chip('No','hcIns','data-v="0"',cfg.hcIns===false)}</div>
+      <p class="muted small">Adds sleep, resting heart rate, HRV, steps, VO2 max and workouts that other apps (such as Garmin Connect) share with Health Connect. Tripace Pro reads them only when you export, puts them only in the file you share, and never sends them anywhere.${hs==='perm'&&hcOn?' Android asks you which of these to allow the first time.':''}</p>`:''}
+      <button class="btn line block" data-act="insExport"${ui.hcBusy?' disabled':''}>${ui.hcBusy?'Reading Health Connect…':'Export for Tripace Insights'}</button><p class="muted small">Saves every planned and logged workout (effort, time, distance, heart rate, skipped sessions)${hcOn?' and your Health Connect data':''} as one file. Send it to your computer (Drive, email or a cable) and drop it into Tripace Insights next to your Garmin export.</p>${NATIVE&&typeof Android.hcDays==='function'&&hs!=='none'?`<span class="label">Morning readiness</span><div class="chips">${chip('On','rdyOn','data-v="1"',cfg.ready!==false)}${chip('Off','rdyOn','data-v="0"',cfg.ready===false)}</div>
+      <p class="muted small">Each morning Today compares last night's sleep, HRV and resting heart rate with your normal, warns you when they point to getting run down, and offers to make a hard session easy. ${rdyCode().s||rdyCode().h||rdyCode().r?'Using your personal thresholds from Tripace Insights.':'Uses standard thresholds until you add your own from Tripace Insights.'}</p>
+      <span class="label">Personal thresholds from Tripace Insights</span><div class="row"><input id="rdyCodeIn" class="grow" placeholder="Paste the code from the Findings tab" value="${esc(cfg.rdyCode||'')}" autocomplete="off" spellcheck="false"><button class="chip" data-act="rdyCode">Save</button></div><p class="muted small">Leave it empty and save to go back to the standard thresholds.</p>`:''}</div>`}
   if(NATIVE&&window.Android&&Android.stravaStatus){const sv=stravaInfo(),dom=sv.domain||'your update site';
     h+=`<div class="panel"><h2>Strava</h2>`;
     if(sv.connected)h+=`<p>Connected${sv.athlete?' as <strong>'+esc(sv.athlete)+'</strong>':''}.</p><span class="label">After you save an outdoor workout</span><div class="chips">${chip('Send it to Strava automatically','stravaAuto','data-v="1"',!!cfg.stravaAuto)}${chip('Only when I tap Send','stravaAuto','data-v="0"',!cfg.stravaAuto)}</div>`
@@ -1289,6 +1321,7 @@ function act(a,el){const D=ui.draft,v=el.dataset.v;
     case'routeSet':{const{w}=findW(ui.sheet);w.route=v;ui.routePick=null;save();toast('Route added');break}
     case'routeOff':{const{w}=findW(ui.sheet);delete w.route;save();break}
     case'routeImport':ui.pickFor=ui.sheet||null;importRoute();break;
+    case'insExport':if(!ui.hcBusy)insightsExport();break;
     case'routeUse':{const id=el.dataset.id;if(id){const{w}=findW(id);if(w){w.route=ui.newRoute;save();ui.sheet=id;ui.logging=null;toast('Route added')}}ui.newRoute=null;break}
     case'routeDel':delete S.routes[v];save();break;
     case'adaptSet':{const k=el.dataset.k;ui.adapt[k]=k==='days'?+v:k==='ask'?!!v:v;break}
@@ -1336,6 +1369,15 @@ function act(a,el){const D=ui.draft,v=el.dataset.v;
     case'liveFinishNo':ui.live.confirm=false;break;
     case'liveFinishYes':finishLive();break;
     case'voice':cfg.voice=v==='1';lsSet('tripace.coach',cfg);break;
+    case'hcIns':cfg.hcIns=v==='1';lsSet('tripace.coach',cfg);break;
+    case'rdyAllow':cfg.ready=true;lsSet('tripace.coach',cfg);window.onHc=(k,st)=>{if(k!=='perm')return;if(!String(st).startsWith('ok'))toast('Health Connect not allowed. You can turn it on later in Settings.');ui.rdyTry=0;render()};Android.hcRequest();break;
+    case'rdyNo':lsSet('tripace.rdyAsk',1);break;
+    case'rdyOn':cfg.ready=v==='1';lsSet('tripace.coach',cfg);if(cfg.ready&&!String(hcState()).startsWith('ok')){window.onHc=(k,st)=>{if(k==='perm'){ui.rdyTry=0;render()}};Android.hcRequest()}break;
+    case'rdyCode':{const el=$('#rdyCodeIn');if(!el)break;const cc=el.value.trim();if(cc&&!/^TI1\|/.test(cc)){toast('That doesn\u2019t look like a Tripace Insights code');break}cfg.rdyCode=cc;lsSet('tripace.coach',cfg);toast(cc?'Your personal thresholds are in use':'Back to the standard thresholds');break}
+    case'rdyHide':lsSet('tripace.rdyHide',today());break;
+    case'rdyEase':{const t=today(),two=+v>1,end=addDays(t,two?1:0);let n=0;
+      // today only: just the hard sessions; early warning: everything over the next 2 days becomes easy and shorter
+      eachPlanned(t,end,w=>{if(w.sp==='strength'||w.q)return;const hard=w.k==='q'||w.k==='test'||w.sp==='brick';if(!two&&!hard)return;const k0=w.k,m0=w.min;soften(w,two?45:60,.7);if(hard||w.min<m0||(w.k!==k0&&k0==='long'))n++});lsSet('tripace.rdyHide',t);save();toast(n?(n===1?'1 session made easy':n+' sessions made easy'):'Nothing hard to change');break}
     case'hrm':cfg.hrm=v==='1';lsSet('tripace.coach',cfg);break;
     case'hrForget':try{Android.hrForget()}catch(e){}toast('Forgotten. The next workout connects to whichever monitor is broadcasting.');break;
     case'chatSend':chatSend();break;
@@ -1424,6 +1466,53 @@ function applyAdapt(){const A=ui.adapt,t=today(),end=addDays(t,A.days-1);
   eachPlanned(t,end,w=>{if(A.mode==='pause')return false;if(A.mode==='short'&&w.sp==='strength')return false;soften(w,A.mode==='short'?30:60,.6)});
   eachPlanned(addDays(end,1),addDays(end,Math.min(7,Math.ceil(A.days/2)+2)),w=>{soften(w,75,.75)});A.ask=false;save();toast('Plan adjusted. Ease back in when you return.')}
 function missed(){if(!S.plan)return[];const t=today(),from=addDays(t,-7),out=[];S.plan.weeks.forEach((wk,i)=>{const ws=wkStart(i);wk.w.forEach(w=>{const dt=addDays(ws,w.d);if(dt>=from&&dt<t&&!S.log[w.id]&&w.sp!=='race'&&w.k!=='mob')out.push(w.id)})});return out}
+/* ---- morning readiness: last night's sleep, HRV and resting HR from Health Connect, against your own normal ---- */
+function rdyOn(){return NATIVE&&!!window.Android&&typeof Android.hcDays==='function'&&hcState()!=='none'&&cfg.ready!==false}
+// personal thresholds from Tripace Insights, pasted in Settings: TI1|s=6.6,-3.1|h=-0.12,-2|r=4,-1.8  (threshold, effect on pace in %)
+function rdyCode(){const c=String(cfg.rdyCode||'').trim(),o={};if(!/^TI1\|/.test(c))return o;
+  c.split('|').slice(1).forEach(x=>{const m=x.match(/^([shr])=(-?[\d.]+),(-?[\d.]+)$/);if(m)o[m[1]]={th:+m[2],eff:+m[3]}});return o}
+function rdyFetch(){if(!rdyOn()||ui.rdyBusy||!String(hcState()).startsWith('ok'))return;
+  const R=lsGet('tripace.hcdays',null);if(R&&R.on===today()&&Date.now()-R.at<3*36e5)return;
+  if(ui.rdyTry&&Date.now()-ui.rdyTry<10*6e4)return;ui.rdyBusy=true;ui.rdyTry=Date.now();
+  window.onHcDays=(k,v)=>{ui.rdyBusy=false;if(k==='ok'){try{lsSet('tripace.hcdays',{at:Date.now(),on:today(),days:JSON.parse(v).days||{}})}catch(e){}}if(ui.tab==='today'&&!ui.live)render()};
+  try{Android.hcDays(35)}catch(e){ui.rdyBusy=false}}
+function readiness(){const R=lsGet('tripace.hcdays',null);if(!R||!R.days)return null;
+  const D=R.days,t=today(),P=rdyCode(),T=D[t]||{},sig=[],warn=[];
+  const vals=(k,a,b)=>{const o=[];for(let i=a;i<=b;i++){const x=D[addDays(t,i)];if(x&&typeof x[k]==='number')o.push(x[k])}return o};
+  const avg=a=>a.reduce((x,y)=>x+y,0)/a.length,sdv=a=>{const m=avg(a);return Math.sqrt(a.reduce((q,x)=>q+(x-m)**2,0)/Math.max(1,a.length-1))};
+  const md=a=>{const z=[...a].sort((x,y)=>x-y),n=z.length;return n%2?z[(n-1)/2]:(z[n/2-1]+z[n/2])/2};
+  const num=v=>typeof v==='number'&&isFinite(v);
+  const out={sleep:T.sleepH,hrv:T.hrv,rhr:T.rhr,sig,warn};
+  const sb=vals('sleepH',-28,-1);if(sb.length>=7)out.sleepBase=avg(sb);
+  if(num(T.sleepH)){const th=P.s?P.s.th:Math.max(6,(out.sleepBase||7.5)-1);
+    if(T.sleepH<=th)sig.push({k:'s',t:`Short sleep: ${T.sleepH.toFixed(1)} h${out.sleepBase?` (you usually get ${out.sleepBase.toFixed(1)} h)`:''}`,eff:P.s&&P.s.eff})}
+  const hb=vals('hrv',-28,-1);if(hb.length>=7){out.hrvBase=avg(hb);
+    if(num(T.hrv)){const dev=T.hrv/out.hrvBase-1,th=P.h?P.h.th:-Math.max(.1,1.5*sdv(hb)/out.hrvBase);
+      if(dev<=th)sig.push({k:'h',t:`Low HRV: ${Math.round(T.hrv)} ms, ${Math.round(-dev*100)}% under your usual ${Math.round(out.hrvBase)} ms`,eff:P.h&&P.h.eff})}}
+  const rb=vals('rhr',-14,-1);if(rb.length>=5){out.rhrBase=md(rb);
+    if(num(T.rhr)){const up=T.rhr-out.rhrBase,th=P.r?P.r.th:Math.max(4,1.5*sdv(rb));
+      if(up>=th)sig.push({k:'r',t:`Resting heart rate up: ${Math.round(T.rhr)} bpm, ${Math.round(up)} above your usual ${Math.round(out.rhrBase)}`,eff:P.r&&P.r.eff})}}
+  // early warning: the last 3 days against the 4 weeks before them (rising resting HR, falling HRV, short sleep together)
+  const r3=vals('rhr',-2,0),rB=vals('rhr',-30,-3);if(r3.length>=2&&rB.length>=10){const d=avg(r3)-avg(rB);if(d>=Math.max(3,1.5*sdv(rB)))warn.push(`resting heart rate ${Math.round(d)} bpm higher`)}
+  const h3=vals('hrv',-2,0),hB=vals('hrv',-30,-3);if(h3.length>=2&&hB.length>=10){const m=avg(hB),d=1-avg(h3)/m;if(d>=Math.max(.08,1.5*sdv(hB)/m))warn.push(`HRV ${Math.round(d*100)}% lower`)}
+  const s3=vals('sleepH',-2,0),sB=vals('sleepH',-30,-3);if(s3.length>=2&&sB.length>=10){const d=avg(sB)-avg(s3);if(d>=.75)warn.push(`sleep ${d.toFixed(1)} h shorter`)}
+  out.early=warn.length>=2;out.lvl=out.early||sig.length>=2?'low':sig.length?'fair':'good';
+  out.has=num(out.sleep)||num(out.hrv)||num(out.rhr);return out}
+function readyCard(){if(!rdyOn())return'';const t=today(),hs=hcState();
+  if(!String(hs).startsWith('ok'))return cfg.ready===true||lsGet('tripace.rdyAsk',0)?'':`<div class="panel"><h3>Morning readiness</h3><p class="muted small">Tripace Pro can look at last night's sleep, HRV and resting heart rate in Health Connect each morning, compare them with your own normal, and tell you when a hard session should be easy instead. Nothing leaves your phone.</p><div class="row"><button class="btn grow" data-act="rdyAllow">Turn it on</button><button class="btn ghost grow" data-act="rdyNo">No thanks</button></div></div>`;
+  rdyFetch();const r=readiness();
+  if(!r||!r.has||lsGet('tripace.hcdays',{}).on!==t)return ui.rdyBusy?`<div class="panel"><p class="muted small">Checking last night's sleep and heart rate…</p></div>`:'';
+  if(r.lvl==='good'&&lsGet('tripace.rdyHide','')===t)return'';
+  const L={good:['Ready to train','var(--ok)'],fair:['Mostly ready','var(--warn)'],low:['Take it easier today','var(--warn)']}[r.lvl];
+  const st=[typeof r.sleep==='number'?`Sleep ${r.sleep.toFixed(1)} h`:'',typeof r.hrv==='number'?`HRV ${Math.round(r.hrv)} ms`:'',typeof r.rhr==='number'?`Resting HR ${Math.round(r.rhr)}`:''].filter(Boolean).join(' · ');
+  const hard=S.plan?qPlanned(t).filter(w=>w.k==='q'||w.k==='test'):[],p=S.profile;
+  let h=`<div class="panel" style="border:2px solid ${L[1]}"><div class="row"><h3 class="grow">${L[0]}</h3>${r.lvl==='good'?'<button class="chip" data-act="rdyHide" aria-label="Hide for today">✕</button>':''}</div><p class="small">${st}</p>`;
+  if(r.sig.length)h+=`<ul class="small" style="margin:6px 0;padding-left:18px">${r.sig.map(x=>`<li>${esc(x.t)}${typeof x.eff==='number'&&x.eff<0?`<br><span class="muted">On mornings like this your steady runs have been ${Math.abs(x.eff).toFixed(1)}% slower at the same heart rate (from Tripace Insights).</span>`:''}</li>`).join('')}</ul>`;
+  if(r.early)h+=`<p class="small"><strong>Early warning:</strong> over the last 3 days, ${esc(r.warn.length>1?r.warn.slice(0,-1).join(', ')+' and '+r.warn[r.warn.length-1]:r.warn[0])} than usual. That pattern often comes a few days before getting ill or run down. Two easy days now can save a week off later.</p><button class="btn line block" data-act="rdyEase" data-v="2">Make the next 2 days easy</button>`;
+  if(r.lvl==='low'&&hard.length)h+=`<p class="small">Today's ${esc(describe(hard[0],S.plan.weeks[clamp(curWeek(),0,S.plan.weeks.length-1)],p).title)} is a hard session. You'll get more from it on a better day.</p><div class="row"><button class="btn grow" data-act="rdyEase" data-v="1">Make today easy</button><button class="btn ghost grow" data-act="rdyHide">Keep it</button></div>`;
+  else if(r.lvl==='fair'&&hard.length)h+=`<p class="muted small">Today's hard session is still on. Warm up well, and if the first effort feels harder than it should at your usual heart rate, finish it as an easy session.</p>`;
+  else if(r.lvl==='good')h+=`<p class="muted small">Sleep and heart rate look normal for you.</p>`;
+  return h+`</div>`}
 function paceInsight(){const p=S.profile,cut=addDays(today(),-28),rs=Object.values(S.log).filter(l=>l.pr&&!l.prUsed&&(l.at||'')>=cut).map(l=>l.pr);
   if(rs.length<2)return{title:'Collecting data',text:(NATIVE?'':'Pace insights use runs tracked with GPS in the Android app. ')+'After two GPS-tracked interval, tempo or race-pace runs, this compares the pace you held with your targets and suggests a change if they no longer fit.'};
   const m=rs.reduce((a,b)=>a+b,0)/rs.length,pct=Math.abs((m-1)*100).toFixed(1);
