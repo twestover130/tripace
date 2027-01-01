@@ -1199,6 +1199,9 @@ function viewSheet(){const{wk,i,w}=findW(ui.sheet),p=heatP(w),d=describe(w,wk,p)
       <div class="row"><button class="btn ghost" data-act="logCancel">Cancel</button><button class="btn grow" data-act="logSave">Save</button></div></div>`+(L.trk?plan:'')}
   else{
     if(lg&&lg.s==='done')h+=`<p class="small muted">Logged ${lg.min?lg.min+' min':''}${lg.dist?' · '+esc(lg.dist):''}${lg.rpe?' · effort '+lg.rpe+'/10':''}${lg.note?' · '+esc(lg.note):''}</p>`+(lg.strava&&!lg.trk?`<a class="btn ghost block" href="https://www.strava.com/activities/${encodeURIComponent(lg.strava)}" style="text-align:center;text-decoration:none">View on Strava</a>`:'');
+    if(w.sp==='run'&&lg?.s==='done'&&lg.route?.length>1){
+      h+='<button class="btn block" data-act="buildAtlas">Build a run in Run Atlas</button>';
+    }
     if(lg&&lg.s==='done'&&lg.trk&&canExport(w.id)){const sv=stravaInfo(),busy=ui.stravaBusy===w.id;
       h+=`<div class="stack"><div class="row"><button class="btn line grow" data-act="gpx">Export GPX</button>${lg.strava?`<a class="btn ghost grow" href="https://www.strava.com/activities/${encodeURIComponent(lg.strava)}" style="text-align:center;text-decoration:none">View on Strava</a>`
         :sv.connected?`<button class="btn grow" data-act="stravaSend"${busy?' disabled':''}>${busy?'Sending…':'Send to Strava'}</button>`:''}</div>${!sv.connected&&!lg.strava?`<span class="muted small">To send workouts to Strava automatically, connect it under Settings.</span>`:''}</div>`}
@@ -1324,6 +1327,7 @@ function act(a,el){const D=ui.draft,v=el.dataset.v;
     case'liveMapFull':if(lmap&&lmap.map){lmap.full=!lmap.full;lmap.hold=0;const m=lmap.map,on=lmap.full;['dragging','touchZoom','doubleClickZoom'].forEach(k=>on?m[k].enable():m[k].disable());
       const b=lmap.el.querySelector('[data-act="liveMapFull"]');if(b)b.textContent=on?'✕ Close':'Expand';if(!on)lmap.zoom=17}break;
     case'liveMapCenter':if(lmap){lmap.hold=0}break;
+    case'buildAtlas':buildFromRecordedRun();return;
     case'openAtlas':openAtlas();return;
     case'liveSkip':Android.skip();break;
     case'mapFull':ui.mapFull=true;break;
@@ -1635,6 +1639,24 @@ window.onRouteFile=(name,text)=>{const id=addRoute(text,name),pf=ui.pickFor;ui.p
 // Google encoded polyline (5 decimals), the format Run Atlas reads from a link
 function encodePoly(pts){let out='',pa=0,po=0;const put=v=>{v=v<0?~(v<<1):v<<1;while(v>=32){out+=String.fromCharCode((32|(v&31))+63);v>>=5}out+=String.fromCharCode(v+63)};
   pts.forEach(([la,lo])=>{const a=Math.round(la*1e5),o=Math.round(lo*1e5);put(a-pa);put(o-po);pa=a;po=o});return out}
+// Send only the completed GPS line. Pace bands, notes and health data stay here.
+function buildFromRecordedRun(){
+  const {w,wk}=findW(ui.sheet);
+  const log=S.log[ui.sheet];
+  if(w?.sp!=='run'||log?.s!=='done'||!Array.isArray(log.route)||log.route.length<2)return;
+  const name=[describe(w,wk,S.profile).title,log.at].filter(Boolean).join(' · ');
+  const fragment=new URLSearchParams({
+    run:encodePoly(log.route),n:name.slice(0,100),u:S.profile.units==='km'?'km':'mi',build:'1'
+  }).toString();
+  if(typeof window.Android?.openRunAtlas==='function'){
+    try{Android.openRunAtlas(fragment);return}catch{}
+  }
+  if(NATIVE){
+    toast('Use Export GPX, then import the file in Run Atlas.',5000);
+    return;
+  }
+  window.open('https://runatlas.tripacepro.com/#'+fragment,'_blank','noopener,noreferrer');
+}
 // during a workout: the same route in Run Atlas's running map; Tripace keeps tracking and speaking in the background
 function openAtlas(){const L0=ui.live;if(!L0||!L0.rpts||typeof Android.openRunAtlas!=='function')return;
   const R=Object.values(S.routes||{}).find(r=>r.pts===L0.rpts||(r.pts.length===L0.rpts.length&&r.pts[0]+''===L0.rpts[0]+''));
